@@ -1,0 +1,51 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++
+      - name: Compile with strict warnings
+        run: mkdir -p build && g++ src/main.cpp -Wall -Wextra -Werror -std=c++17 -o build/app
+      - name: Smoke test
+        run: ./build/app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}-artifact
+          path: build/app
+          retention-days: 14
+
+  release:
+    name: Release tagged artifact
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}-artifact
+          path: release
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -czf "${GITHUB_REPOSITORY##*/}-${GITHUB_REF_NAME}.tar.gz" -C release .
+          gh release create "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY##*/}-${GITHUB_REF_NAME}.tar.gz" --generate-notes --repo "$GITHUB_REPOSITORY"
